@@ -1,0 +1,262 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Live World Cup Scoreboard (ESPN Feed)</title>
+    <style>
+        :root {
+            --primary: #cc0000;
+            --dark: #111116;
+            --light: #f3f4f6;
+            --card-bg: #ffffff;
+            --border: #e5e7eb;
+            --text: #1f2937;
+            --live: #dc2626;
+        }
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif;
+            background-color: var(--light);
+            color: var(--text);
+            margin: 0;
+            padding: 20px;
+        }
+        header {
+            max-width: 1000px;
+            margin: 0 auto 20px auto;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            border-bottom: 2px solid var(--border);
+            padding-bottom: 15px;
+        }
+        h1 {
+            color: var(--dark);
+            margin: 0;
+            font-size: 24px;
+            display: flex;
+            align-items: center;
+            gap: 10px;
+        }
+        .header-meta {
+            display: flex;
+            align-items: center;
+            gap: 15px;
+        }
+        .refresh-btn {
+            background-color: var(--dark);
+            color: white;
+            border: none;
+            padding: 8px 14px;
+            border-radius: 6px;
+            cursor: pointer;
+            font-weight: 600;
+            font-size: 13px;
+        }
+        .refresh-btn:hover {
+            opacity: 0.9;
+        }
+        .loading {
+            text-align: center;
+            font-size: 18px;
+            padding: 60px;
+            color: #6b7280;
+        }
+        .grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
+            gap: 16px;
+            max-width: 1000px;
+            margin: 0 auto;
+        }
+        .match-card {
+            background: var(--card-bg);
+            border: 1px solid var(--border);
+            border-radius: 10px;
+            padding: 16px;
+            box-shadow: 0 2px 4px rgba(0,0,0,0.02);
+            display: flex;
+            flex-direction: column;
+            justify-content: space-between;
+        }
+        .match-header {
+            display: flex;
+            justify-content: space-between;
+            font-size: 11px;
+            color: #6b7280;
+            font-weight: 700;
+            margin-bottom: 14px;
+            border-bottom: 1px dashed var(--border);
+            padding-bottom: 8px;
+        }
+        .status-badge {
+            padding: 2px 6px;
+            border-radius: 4px;
+            background: #e5e7eb;
+            text-transform: uppercase;
+        }
+        .status-badge.live {
+            background: var(--live);
+            color: white;
+            animation: pulse 1.5s infinite;
+        }
+        .status-badge.final {
+            background: #d1fae5;
+            color: #065f46;
+        }
+        .team-row {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            margin: 10px 0;
+        }
+        .team-row.winner {
+            font-weight: bold;
+            color: var(--dark);
+        }
+        .team-identity {
+            display: flex;
+            align-items: center;
+            gap: 12px;
+        }
+        .team-logo {
+            width: 28px;
+            height: 28px;
+            object-fit: contain;
+        }
+        .score {
+            font-size: 20px;
+            font-weight: 700;
+            font-variant-numeric: tabular-nums;
+        }
+        .match-footer {
+            margin-top: 12px;
+            font-size: 11px;
+            color: #9ca3af;
+            display: flex;
+            justify-content: space-between;
+        }
+        @keyframes pulse {
+            0% { opacity: 1; }
+            50% { opacity: 0.4; }
+            100% { opacity: 1; }
+        }
+    </style>
+</head>
+<body>
+
+    <header>
+        <h1>⚽ Live World Cup Scoreboard</h1>
+        <div class="header-meta">
+            <span id="update-timer" style="font-size: 12px; color: #6b7280;"></span>
+            <button class="refresh-btn" onclick="fetchESPNData()">🔄 Refresh Now</button>
+        </div>
+    </header>
+
+    <main id="app-container">
+        <div class="loading" id="loader">Parsing live data directly from ESPN feed...</div>
+        <div class="grid" id="matchGrid" style="display: none;"></div>
+    </main>
+
+    <script>
+        // Clean proxy configuration structure
+        const PROXY_PREFIX = 'https://corsproxy.io?';
+        const ESPN_ENDPOINT = 'https://espn.com';
+        const CLEAN_URL = PROXY_PREFIX + encodeURIComponent(ESPN_ENDPOINT);
+
+        async function fetchESPNData() {
+            try {
+                // Fetching via the clean proxy URL structure
+                const response = await fetch(CLEAN_URL);
+                if (!response.ok) throw new Error('Proxy server dropped the network stream.');
+                
+                const data = await response.json();
+                const events = data.events || [];
+                
+                document.getElementById('loader').style.display = 'none';
+                document.getElementById('matchGrid').style.display = 'grid';
+                document.getElementById('update-timer').innerText = `Last updated: ${new Date().toLocaleTimeString()}`;
+                
+                renderScores(events);
+            } catch (error) {
+                document.getElementById('loader').innerHTML = `
+                    <p style="color:red; font-weight:bold;">Error fetching scores: ${error.message}</p>
+                    <p style="font-size: 13px; color:#666;">Try refreshing the browser or checking your internet connection.</p>
+                `;
+            }
+        }
+
+        function renderScores(events) {
+            const grid = document.getElementById('matchGrid');
+            grid.innerHTML = '';
+
+            if (events.length === 0) {
+                grid.innerHTML = '<div class="loading" style="grid-column: 1/-1;">No tournament matches scheduled for today.</div>';
+                return;
+            }
+
+            events.forEach(event => {
+                const competition = event.competitions[0];
+                const statusType = event.status.type;
+                
+                const homeObj = competition.competitors.find(c => c.homeAway === 'home');
+                const awayObj = competition.competitors.find(c => c.homeAway === 'away');
+
+                let badgeClass = '';
+                let statusLabel = statusType.detail;
+                
+                if (statusType.state === 'in') {
+                    badgeClass = 'live';
+                } else if (statusType.state === 'post') {
+                    badgeClass = 'final';
+                    statusLabel = 'FINAL';
+                }
+
+                // Safely access nested optional values
+                const tvStation = competition.broadcasts?.[0]?.names?.[0] || 'Check Listings';
+                const venueCity = competition.venue?.address?.city || 'TBD Venue';
+
+                const cardHTML = `
+                    <div class="match-card">
+                        <div>
+                            <div class="match-header">
+                                <span>${event.date ? new Date(event.date).toLocaleDateString([], {month:'short', day:'numeric'}) : ''}</span>
+                                <span class="status-badge ${badgeClass}">${statusLabel}</span>
+                            </div>
+                            
+                            <div class="teams-container">
+                                <div class="team-row ${awayObj.winner ? 'winner' : ''}">
+                                    
+                                        <img class="team-logo" src="${awayObj.team.logo || 'https://espncdn.com'}" onerror="this.src='https://espncdn.com'">
+                                        <span>${awayObj.team.displayName}</span>
+                                    </div>
+                                    <span class="score">${awayObj.score}</span>
+                                </div>
+                                
+                                <div class="team-row ${homeObj.winner ? 'winner' : ''}">
+                                    
+                                        <img class="team-logo" src="${homeObj.team.logo || 'https://espncdn.com'}" onerror="this.src='https://espncdn.com'">
+                                        <span>${homeObj.team.displayName}</span>
+                                    </div>
+                                    <span class="score">${homeObj.score}</span>
+                                </div>
+                            </div>
+                        </div>
+                        
+                        <div class="match-footer">
+                            <span>📺 ${tvStation}</span>
+                            <span>📍 ${venueCity}</span>
+                        </div>
+                    </div>
+                `;
+                grid.insertAdjacentHTML('beforeend', cardHTML);
+            });
+        }
+
+        window.addEventListener('DOMContentLoaded', () => {
+            fetchESPNData();
+            setInterval(fetchESPNData, 30000); 
+        });
+    </script>
+</body>
+</html>
